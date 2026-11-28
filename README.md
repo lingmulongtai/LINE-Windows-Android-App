@@ -1,7 +1,8 @@
 # LINE-Windows-Android-App
 Windows版LINEのAndroidアプリケーション  
 [taka-4602/LINE-Chrome-Android-App](https://github.com/taka-4602/LINE-Chrome-Android-App) を元ネタに、プロトコル調査（`recon/` の Python）→ Kotlin 実装の流れで作った  
-Chrome Extension 版と違ってPC 版としてログインする
+Chrome Extension 版と違ってPC 版としてログインする  
+すでにビルド済みのアプリは [ここ](https://github.com/taka-4602/LINE-Windows-Android-App/releases/tag/apk) からどうぞ
 
 ## アプリの説明とデモ
 LINE非公式クライアントのAndroidアプリ  
