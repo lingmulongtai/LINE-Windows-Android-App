@@ -1,6 +1,6 @@
 # [前回](https://github.com/taka-4602/LINE-Chrome-Android-App) の続きです！  
-
-# LINE-Windows-Android-App
+作った経緯も設計思想も、前回と同じ自己中クライアントです
+# LINE-Windows-Android-App <img src="https://github.com/taka-4602/LINE-Windows-Android-App/blob/main/img/icon.png?raw=true" width="8%">
 Windows版LINEのAndroidアプリケーション  
 [taka-4602/LINE-Chrome-Android-App](https://github.com/taka-4602/LINE-Chrome-Android-App) を元ネタに、プロトコル調査（`recon/` の Python）→ Kotlin 実装の流れで作った  
 Chrome Extension 版と違ってPC 版としてログインする  
