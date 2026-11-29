@@ -164,7 +164,7 @@ class Notifier(private val context: Context) {
             )
             return NotificationCompat.Builder(context, CHANNEL_SERVICE)
                 .setSmallIcon(R.drawable.ic_notification)
-                .setContentTitle("LINE Chrome")
+                .setContentTitle("LINE WNT")
                 .setContentText(text)
                 .setContentIntent(open)
                 .setOngoing(true)

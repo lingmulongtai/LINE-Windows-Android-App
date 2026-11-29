@@ -97,7 +97,7 @@ fun LoginScreen(
 
         Spacer(Modifier.height(20.dp))
         Text(
-            "LINE Chrome",
+            "LINE WNT",
             style = MaterialTheme.typography.headlineMedium,
             fontWeight = FontWeight.Bold,
         )
