@@ -1440,28 +1440,18 @@ object LineRepository {
      * append locally — the conversation is re-read afterwards to pick it up.
      */
     fun sendMedia(chatMid: String, uri: Uri) {
-        if (client == null || _sendingImage.value) return
+        if (client == null || !_sendingImage.compareAndSet(false, true)) return
         scope.launch {
-            _sendingImage.value = true
             try {
                 val mime = appContext.contentResolver.getType(uri).orEmpty()
                 val isVideo = mime.startsWith("video")
                 val isGif = mime == "image/gif"
 
-                val data = withContext(Dispatchers.IO) {
-                    appContext.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                } ?: error("Could not read the selected file.")
-
-                // The whole file is held in memory to be sent in one request,
-                // so refuse anything that would risk the heap rather than
-                // failing halfway through the upload.
-                val cap = if (isVideo) MAX_VIDEO_BYTES else MAX_IMAGE_BYTES
-                if (data.size > cap) {
-                    error(
-                        "That file is ${data.size / 1_000_000}MB; " +
-                            "the limit is ${cap / 1_000_000}MB."
-                    )
-                }
+                val runtime = Runtime.getRuntime()
+                val available = runtime.maxMemory() - (runtime.totalMemory() - runtime.freeMemory())
+                val cap = attachmentReadLimit(if (isVideo) MAX_VIDEO_BYTES else MAX_IMAGE_BYTES, available)
+                val data = appContext.contentResolver.openInputStream(uri)?.use { readAttachment(it, cap) }
+                    ?: error("Could not read the selected file.")
 
                 val mediaType = when {
                     isVideo -> "video"
