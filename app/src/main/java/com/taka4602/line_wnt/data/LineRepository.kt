@@ -11,6 +11,7 @@ import com.taka4602.line_wnt.line.ChatType
 import com.taka4602.line_wnt.line.Contact
 import com.taka4602.line_wnt.line.ContentType
 import com.taka4602.line_wnt.line.Crypto
+import com.taka4602.line_wnt.line.E2eeStore
 import com.taka4602.line_wnt.line.LineClient
 import com.taka4602.line_wnt.line.LineServiceError
 import com.taka4602.line_wnt.line.LineTransportError
@@ -18,6 +19,7 @@ import com.taka4602.line_wnt.line.Message
 import com.taka4602.line_wnt.line.MessageRelationType
 import com.taka4602.line_wnt.line.OpType
 import com.taka4602.line_wnt.line.Operation
+import com.taka4602.line_wnt.line.PredefinedReaction
 import com.taka4602.line_wnt.line.Profile
 import com.taka4602.line_wnt.line.StickerPack
 import com.taka4602.line_wnt.line.isSessionDead
@@ -256,11 +258,19 @@ object LineRepository {
         session = SessionStore(appContext)
         credentials = CredentialStore(appContext)
 
-        val token = session.accessToken
-        if (token == null) {
-            _auth.value = AuthState.LoggedOut
-        } else {
-            scope.launch { restore(token, session.refreshToken) }
+        scope.launch {
+            val tokens = try {
+                E2eeStore(appContext.filesDir).migrateLegacySecrets()
+                session.readTokens()
+            } catch (e: Exception) {
+                _auth.value = AuthState.Failed("Could not unlock saved account data. Reopen the app to retry or sign in again.")
+                return@launch
+            }
+            if (tokens.access == null) {
+                _auth.value = AuthState.LoggedOut
+            } else {
+                restore(tokens.access, tokens.refresh)
+            }
         }
         scope.launch { watchOpenChat() }
     }
@@ -1243,8 +1253,7 @@ object LineRepository {
     private suspend fun fetchMessages(c: LineClient, chatMid: String, count: Int) {
         val fetched = authed { withContext(Dispatchers.IO) { it.getRecentMessages(chatMid, count) } }
             ?: return
-        val merged = merge(_messages.value[chatMid].orEmpty(), fetched)
-        _messages.value = _messages.value + (chatMid to merged)
+        _messages.update { chats -> chats + (chatMid to mergeMessages(chats[chatMid].orEmpty(), fetched)) }
         clearUnread(chatMid)
     }
 
@@ -1302,50 +1311,6 @@ object LineRepository {
     /** When the safety net last ran — proof that background delivery is alive. */
     val lastCheck: StateFlow<Long> = _lastCheck.asStateFlow()
 
-    /**
-     * Combine what we already hold with a fresh fetch, oldest first.
-     *
-     * Merging rather than replacing matters twice over: a message that arrived
-     * by long-poll while the fetch was in flight would otherwise vanish, and a
-     * copy we decrypted locally (our own sealed sends, where we know the
-     * plaintext outright) must not lose to an undecryptable copy from the
-     * server.
-     */
-    private fun merge(existing: List<Message>, fetched: List<Message>): List<Message> {
-        val byKey = LinkedHashMap<String, Message>()
-        for (msg in existing + fetched) {
-            val key = msg.id ?: "${msg.createdTime}/${msg.sender}"
-            val previous = byKey[key]
-            var winner = when {
-                previous == null -> msg
-                previous.text.isNullOrEmpty() -> msg
-                msg.text.isNullOrEmpty() -> previous
-                else -> msg
-            }
-            // An unsend scrubs the server copy, not ours — when the stripped
-            // version loses to our decrypted one, carry the flag over so the
-            // message stays readable and merely marked.
-            if (winner !== msg && msg.contentMetadata["UNSENT"] == "true") {
-                winner = winner.copy(
-                    contentMetadata = winner.contentMetadata + ("UNSENT" to "true")
-                )
-            }
-            byKey[key] = winner
-        }
-        val merged = byKey.values.sortedBy { it.createdTime ?: 0L }
-
-        // Hand back the instances we already had when nothing actually moved.
-        // A re-fetch produces fresh Message objects, and the ByteArray in
-        // `chunks` compares by identity, so those would never be equal — the
-        // StateFlow would re-emit on every refresh and recompose the whole
-        // conversation several times a minute for no reason.
-        val unchanged = merged.size == existing.size && merged.indices.all { i ->
-            merged[i].id == existing[i].id && merged[i].text == existing[i].text &&
-                merged[i].contentMetadata["UNSENT"] == existing[i].contentMetadata["UNSENT"]
-        }
-        return if (unchanged) existing else merged
-    }
-
     fun send(chatMid: String, text: String, replyToId: String? = null) {
         if (client == null || text.isBlank()) return
         scope.launch {
@@ -1358,6 +1323,32 @@ object LineRepository {
                 if (sent != null) appendMessage(chatMid, sent)
             } catch (e: Exception) {
                 Log.w(TAG, "send failed", e)
+                _status.value = e.messageForUser()
+            }
+        }
+    }
+
+    fun react(chatMid: String, messageId: Long, reaction: PredefinedReaction) {
+        scope.launch {
+            val demoMid = mockSelfMid
+            if (demoMid != null) {
+                _messages.update { chats ->
+                    val messages = chats[chatMid] ?: return@update chats
+                    chats + (chatMid to messages.map { message ->
+                        if (message.id != messageId.toString() || message.isUnsent) message else {
+                            val others = message.reactions.filterNot { it.fromMid == demoMid }
+                            val own = Message.Reaction(demoMid, System.currentTimeMillis(), reaction.code, null, null)
+                            message.copy(reactions = others + own)
+                        }
+                    })
+                }
+                return@launch
+            }
+            try {
+                authed { it.reactToMessage(messageId, reaction) } ?: return@launch
+                // Display the reactions reported by the server after it processes the request.
+                client?.let { fetchMessages(it, chatMid, 50) }
+            } catch (e: Exception) {
                 _status.value = e.messageForUser()
             }
         }
@@ -1476,7 +1467,7 @@ object LineRepository {
                 val before = messageIdsIn(chatMid)
                 authed {
                     withContext(Dispatchers.IO) {
-                        it.sendMedia(chatMid, data, mediaType, name, duration)
+                        it.sendMedia(chatMid, data, mediaType, name, duration, mime)
                     }
                 } ?: error("Not signed in.")
 
@@ -1546,8 +1537,8 @@ object LineRepository {
     fun mediaKey(messageId: String?, preview: Boolean): String =
         "$messageId@${if (preview) "preview" else "original"}"
 
-    private fun mediaFile(messageId: String, preview: Boolean): File {
-        val dir = File(appContext.filesDir, "media").apply { mkdirs() }
+    private fun mediaFile(messageId: String, preview: Boolean, sealed: Boolean): File {
+        val dir = File(appContext.filesDir, if (sealed) "media/verified" else "media").apply { mkdirs() }
         return File(dir, "${messageId}_${if (preview) "preview" else "original"}")
     }
 
@@ -1565,7 +1556,8 @@ object LineRepository {
         val key = mediaKey(id, preview)
         if (_media.value[key] != null) return
 
-        val cached = mediaFile(id, preview)
+        val sealed = !msg.chunks.isNullOrEmpty()
+        val cached = mediaFile(id, preview, sealed)
         if (cached.exists() && cached.length() > 0) {
             _media.value = _media.value + (key to MediaState.Ready(cached))
             return
@@ -1596,7 +1588,7 @@ object LineRepository {
                 // the original — so file it under that key too and spare the
                 // viewer a second download of the same bytes.
                 if (fetched.fellBackToOriginal) {
-                    val originalFile = mediaFile(id, preview = false)
+                    val originalFile = mediaFile(id, preview = false, sealed = sealed)
                     withContext(Dispatchers.IO) { cached.copyTo(originalFile, overwrite = true) }
                     _media.value = _media.value +
                         (mediaKey(id, preview = false) to MediaState.Ready(originalFile))
