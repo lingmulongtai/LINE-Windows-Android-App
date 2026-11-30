@@ -956,7 +956,7 @@ class LineClient(
     // -- object storage (images) -------------------------------------------
 
     /** What an OBS upload hands back. */
-    data class UploadedObject(val objectId: String, val hash: String)
+    data class UploadedObject(val objectId: String, val hash: String, val messageId: String? = null)
 
     private var obsToken: String? = null
 
@@ -1005,9 +1005,10 @@ class LineClient(
                 prepare = { key, contentType ->
                     val payload = JSONObject().put("keyMaterial", key.b64()).put("fileName", name)
                     val sealed = encryptE2eePayload(to, payload, contentType)
-                    val announce: (Map<String, String>) -> Unit = { metadata ->
-                        fun post(chunks: Pair<List<ByteArray>, Int>) {
-                            postTalk(EP_TALK, buildOutgoingMessage(to, "", contentType, metadata, null, chunks))
+                    val announce: (Map<String, String>) -> String = { metadata ->
+                        fun post(chunks: Pair<List<ByteArray>, Int>): String {
+                            val reply = postTalk(EP_TALK, buildOutgoingMessage(to, "", contentType, metadata, null, chunks))
+                            return attachmentMessageId(reply)
                         }
                         try {
                             post(sealed)

@@ -4,6 +4,7 @@ import com.taka4602.line_wnt.line.ContentType
 import com.taka4602.line_wnt.line.Crypto
 import com.taka4602.line_wnt.line.LineClient
 import com.taka4602.line_wnt.line.SealedObject
+import com.taka4602.line_wnt.line.attachmentMessageId
 import com.taka4602.line_wnt.line.sendSealedMedia
 import org.junit.Assert.*
 import org.junit.Test
@@ -11,6 +12,13 @@ import org.junit.Test
 class SealedMediaUploadTest {
     private val receipt = LineClient.UploadedObject("server-object", "digest")
     private val data = ByteArray(128 * 1024 + 19) { (it * 31).toByte() }
+
+    @Test fun onlyAnAcknowledgedMessageIdConfirmsDelivery() {
+        assertEquals("4294967296", attachmentMessageId(mapOf(4 to "4294967296".toByteArray())))
+        for (reply in listOf(emptyMap(), mapOf(4 to ""), mapOf(4 to "-1"))) {
+            assertThrows(IllegalStateException::class.java) { attachmentMessageId(reply) }
+        }
+    }
 
     @Test fun imageUploadsOnlyCiphertextAndAnnouncesAfterTheMatchingPreview() {
         val objects = mutableListOf<SealedObject>()
@@ -31,9 +39,10 @@ class SealedMediaUploadTest {
                 assertEquals((data.size + 32).toString(), metadata["FILE_SIZE"])
                 assertTrue(metadata["MEDIA_CONTENT_INFO"]!!.contains(""""animated":true"""))
                 announced = true
+                "42"
             }
         })
-        assertEquals(receipt, result)
+        assertEquals(receipt.copy(messageId = "42"), result)
         assertTrue(announced)
         assertTrue(objects[0].path.startsWith("/oa/r/talk/emi/reqid-"))
         assertEquals("/oa/r/talk/emi/server-object__ud-preview", objects[1].path)
@@ -56,6 +65,7 @@ class SealedMediaUploadTest {
                 assertEquals("emv", metadata["SID"])
                 assertEquals("4510", metadata["DURATION"])
                 assertEquals(data.size.toString(), metadata["FILE_SIZE"])
+                "43"
             }
         })
         val main = objects[0]
@@ -84,7 +94,7 @@ class SealedMediaUploadTest {
                     uploads++
                     if (uploads == failedPart) error("upload failed")
                     receipt
-                }, prepare = { _, _ -> { _ -> announced = true } })
+                }, prepare = { _, _ -> { _ -> announced = true; "44" } })
             }
             assertEquals(failedPart, uploads)
             assertFalse(announced)
@@ -92,7 +102,7 @@ class SealedMediaUploadTest {
         assertThrows(IllegalStateException::class.java) {
             sendSealedMedia(data, "image", null, null,
                 upload = { if (it.path.endsWith("__ud-preview")) receipt.copy(objectId = "another") else receipt },
-                prepare = { _, _ -> { _ -> announced = true } })
+                prepare = { _, _ -> { _ -> announced = true; "44" } })
         }
         assertFalse(announced)
     }

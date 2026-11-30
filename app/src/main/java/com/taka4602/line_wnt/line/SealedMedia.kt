@@ -13,7 +13,7 @@ internal class SealedObject(
 internal fun sendSealedMedia(
     data: ByteArray, mediaType: String, mimeType: String?, durationMs: Long?,
     upload: (SealedObject) -> LineClient.UploadedObject,
-    prepare: (key: ByteArray, contentType: Int) -> (Map<String, String>) -> Unit,
+    prepare: (key: ByteArray, contentType: Int) -> (Map<String, String>) -> String,
 ): LineClient.UploadedObject {
     val (namespace, contentType) = when (mediaType) {
         "image", "gif" -> "emi" to ContentType.IMAGE
@@ -70,6 +70,10 @@ internal fun sendSealedMedia(
             """{"category":"original","fileSize":$fileSize,"extension":"$extension","animated":${mediaType == "gif"}}"""
     }
     if (video && durationMs != null && durationMs > 0) metadata["DURATION"] = durationMs.toString()
-    announce(metadata)
-    return primary
+    return primary.copy(messageId = announce(metadata))
 }
+
+/** The successful TalkService reply is an unwrapped Message, with its server ID in field 4. */
+internal fun attachmentMessageId(reply: Map<Int, Any?>): String =
+    tStr(reply, 4)?.takeIf { (it.toLongOrNull() ?: 0L) > 0L }
+        ?: error("The service did not confirm delivery. Check the chat before retrying.")
