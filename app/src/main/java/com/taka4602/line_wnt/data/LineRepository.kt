@@ -1476,7 +1476,7 @@ object LineRepository {
                 val before = messageIdsIn(chatMid)
                 authed {
                     withContext(Dispatchers.IO) {
-                        it.sendMedia(chatMid, data, mediaType, name, duration)
+                        it.sendMedia(chatMid, data, mediaType, name, duration, mime)
                     }
                 } ?: error("Not signed in.")
 
